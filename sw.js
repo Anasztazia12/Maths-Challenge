@@ -1,4 +1,4 @@
-const CACHE_VERSION = "2026-09-24-avatar-render-v8";
+const CACHE_VERSION = "2026-12-22-auto-update";
 const CACHE_NAME = `maths-challenge-${CACHE_VERSION}`;
 
 const CORE_ASSETS = [
@@ -62,10 +62,35 @@ self.addEventListener("activate", (event) => {
           .filter((key) => key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
-    )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
+
+self.addEventListener("message", (event) => {
+  if (event.data === "skipWaiting") self.skipWaiting();
+});
+
+const saveToCache = (request, response) => {
+  if (response && response.status === 200 && response.type === "basic") {
+    const copy = response.clone();
+    caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+  }
+  return response;
+};
+
+const networkFirst = (event, fallback) =>
+  fetch(new Request(event.request, { cache: "no-store" }))
+    .then((response) => saveToCache(event.request, response))
+    .catch(() => caches.match(event.request).then((cached) => cached || fallback()));
+
+const staleWhileRevalidate = (event) => {
+  const cached = caches.match(event.request);
+  const fresh = fetch(new Request(event.request, { cache: "no-cache" }))
+    .then((response) => saveToCache(event.request, response))
+    .catch(() => undefined);
+  event.waitUntil(fresh);
+  return cached.then((hit) => hit || fresh.then((response) => response || Response.error()));
+};
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
@@ -73,73 +98,30 @@ self.addEventListener("fetch", (event) => {
   const requestUrl = new URL(event.request.url);
   if (requestUrl.origin !== self.location.origin) return;
 
+  const path = requestUrl.pathname;
   const isDocumentRequest =
     event.request.mode === "navigate" ||
     event.request.destination === "document" ||
-    requestUrl.pathname.endsWith(".html") ||
-    requestUrl.pathname === "/" ||
-    requestUrl.pathname.endsWith("/");
+    path.endsWith(".html") ||
+    path.endsWith("/");
 
-  const isScriptOrStyleRequest =
+  const isCodeRequest =
     event.request.destination === "script" ||
     event.request.destination === "style" ||
-    requestUrl.pathname.endsWith(".js") ||
-    requestUrl.pathname.endsWith(".css");
+    event.request.destination === "manifest" ||
+    path.endsWith(".js") ||
+    path.endsWith(".css") ||
+    path.endsWith(".json");
 
   if (isDocumentRequest) {
-    event.respondWith(
-      fetch(new Request(event.request, { cache: "no-store" }))
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseClone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request).then((cached) => cached || caches.match("index.html")))
-    );
+    event.respondWith(networkFirst(event, () => caches.match("index.html")));
     return;
   }
 
-  if (isScriptOrStyleRequest) {
-    event.respondWith(
-      fetch(new Request(event.request, { cache: "no-store" }))
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseClone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request))
-    );
+  if (isCodeRequest) {
+    event.respondWith(networkFirst(event, () => Response.error()));
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-
-      return fetch(event.request)
-        .then((networkResponse) => {
-          if (!networkResponse || networkResponse.status !== 200) {
-            return networkResponse;
-          }
-
-          const responseClone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseClone);
-          });
-
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request));
-    })
-  );
+  event.respondWith(staleWhileRevalidate(event));
 });

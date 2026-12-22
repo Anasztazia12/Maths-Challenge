@@ -129,6 +129,25 @@ Maths Challenge is a browser-based math learning and practice project for childr
 
 > **Note:** The service worker now fetches updated HTML, JS, and CSS directly, so the latest changes should appear without a hard refresh.
 
+### Updates for the installed app
+
+The installed (home screen) app updates itself, no reinstall needed:
+
+- HTML, JS, CSS and JSON always come from the network first; the cache is only the offline fallback.
+- Images and sounds are shown from the cache instantly and refreshed in the background, so a changed image appears on the next open.
+- The app checks for a new `sw.js` on start, every 30 minutes, and whenever it comes back to the foreground; a new version reloads the page once.
+- If the app was in the background for more than 15 minutes, it reloads when reopened.
+
+To publish an update, deploy as usual:
+
+```bash
+git add .
+git commit -m "Describe the change"
+git push
+```
+
+After changing the list of files in `CORE_ASSETS` (new or renamed files), also change `CACHE_VERSION` in `sw.js`.
+
 ## 5.1 Screenshots
 
 <!-- markdownlint-disable MD033 -->
